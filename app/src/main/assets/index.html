@@ -27,15 +27,16 @@ section{display:none;padding-top:20px}section.on{display:block}
 <main>
 <style>
 .meter{background:var(--card);border-radius:28px;padding:20px;text-align:center;box-shadow:0 6px 0 #0001}
-#note{font:800 88px/1 'Baloo 2';margin:4px 0}
+#note{font:800 88px/1 'Baloo 2',system-ui;margin:4px 0}
 #cents{font-weight:700;min-height:24px}
 .dial{position:relative;height:30px;border-radius:15px;margin:16px 0;background:linear-gradient(90deg,var(--r),var(--o) 35%,var(--g) 46% 54%,var(--o) 65%,var(--r))}
 #needle{position:absolute;top:-8px;left:50%;width:6px;height:46px;margin-left:-3px;background:var(--ink);border-radius:3px;transition:left .12s}
 .big{background:var(--o);color:#fff;font-weight:800;padding:0 28px;font-size:18px}
 .strings{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-top:18px}
-.strings button{background:var(--card);color:var(--ink);font:800 22px 'Baloo 2';padding:10px 0;box-shadow:0 4px 0 #0002;line-height:1.1}
+.strings button{background:var(--card);color:var(--ink);font:800 22px 'Baloo 2',system-ui;padding:10px 0;box-shadow:0 4px 0 #0002;line-height:1.1}
 .strings button small{display:block;font:600 12px Nunito;opacity:.7}
 .strings button.hit{background:var(--g);color:#fff}
+.strings button.lock{outline:4px solid var(--p)}
 .tip{font-size:14px;opacity:.8;margin-top:12px}
 </style>
 <section id="tune" class="on">
@@ -47,6 +48,7 @@ section{display:none;padding-top:20px}section.on{display:block}
 </div>
 <h2 style="margin-top:22px;font-size:26px">Hear each string</h2>
 <div class="strings" id="strs"></div>
+<p class="tip" id="lockmsg">Auto: finds the nearest string. Tap a string to hear it and tune only that one.</p>
 <p class="tip">Thick string (6) at the left. Green dial in the middle means perfectly in tune. Too low → tighten the peg a little; too high → loosen.</p>
 </section>
 <style>
@@ -63,7 +65,7 @@ section{display:none;padding-top:20px}section.on{display:block}
 #player{display:none;background:var(--p);color:#fff;border-radius:28px;padding:18px;margin-bottom:18px}
 #player.on{display:block}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-#pcur{font:800 72px/1 'Baloo 2'}#pnext{font-size:18px;opacity:.85}
+#pcur{font:800 72px/1 'Baloo 2',system-ui}#pnext{font-size:18px;opacity:.85}
 #pdia svg{width:130px;background:#fff;border-radius:16px;padding:6px}
 .beats{display:flex;gap:8px;margin:12px 0}.beats i{width:22px;height:22px;border-radius:50%;background:#ffffff40}.beats i.on{background:var(--o)}
 #player button{background:#fff;color:var(--p);font-weight:800;padding:0 16px}
@@ -107,17 +109,20 @@ return s+'</svg>'}
 const tabs=['tune','chords','songs'];tabs.forEach(t=>$('#t-'+t).onclick=()=>tabs.forEach(u=>{$('#'+u).classList.toggle('on',u==t);$('#t-'+u).setAttribute('aria-selected',u==t)}));
 // strings
 $('#strs').innerHTML=OPEN.map((f,i)=>`<button data-i="${i}">${SN[i]}<small>${6-i}</small></button>`).join('');
-$('#strs').onclick=e=>{const b=e.target.closest('button');if(b)pluck(OPEN[b.dataset.i],0,.7,3)};
+let lock=-1;$('#strs').onclick=e=>{const b=e.target.closest('button');if(!b)return;const i=+b.dataset.i;lock=lock==i?-1:i;document.querySelectorAll('#strs button').forEach((x,j)=>x.classList.toggle('lock',j==lock));$('#lockmsg').textContent=lock<0?'Auto: finds the nearest string':'Tuning string '+(6-lock)+' ('+SN[lock]+'). Tap it again for auto.';pluck(OPEN[i],0,.7,3)};
 // tuner
 const NOTES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];let running=false;
-function detect(b,sr){let r=0;for(const v of b)r+=v*v;if(Math.sqrt(r/b.length)<.01)return -1;const minL=sr/1000|0,maxL=sr/70|0,n=b.length-maxL,c=new Float32Array(maxL+2);let mx=0;
-for(let l=minL;l<=maxL+1;l++){let s=0;for(let i=0;i<n;i++)s+=b[i]*b[i+l];c[l]=s;if(s>mx)mx=s}
-for(let l=minL+1;l<=maxL;l++)if(c[l]>.9*mx&&c[l]>=c[l-1]&&c[l]>=c[l+1]){const a=c[l-1],m=c[l],z=c[l+1],p=(a-z)/(2*(a-2*m+z))||0;return sr/(l+p)}return -1}
+function detect(b,sr){let r=0;for(const v of b)r+=v*v;if(Math.sqrt(r/b.length)<.01)return -1;
+const maxL=Math.min(sr/60|0,b.length>>1),minL=sr/1000|0,W=b.length-maxL,ns=new Float32Array(maxL+2);
+for(let l=minL;l<=maxL+1;l++){let ac=0,m=0;for(let i=0;i<W;i++){const a=b[i],c=b[i+l];ac+=a*c;m+=a*a+c*c}ns[l]=m?2*ac/m:0}
+const pk=[];let pos=false;for(let l=minL+1;l<=maxL;l++){if(ns[l]>0&&ns[l-1]<=0)pos=true;if(pos&&ns[l]>ns[l-1]&&ns[l]>=ns[l+1]&&ns[l]>0)pk.push(l)}
+if(!pk.length)return -1;const mx=Math.max(...pk.map(l=>ns[l]));if(mx<.5)return -1;const l=pk.find(l=>ns[l]>=.9*mx);
+const a=ns[l-1],m=ns[l],z=ns[l+1],p=(a-z)/(2*(a-2*m+z))||0;return sr/(l+p)}
 $('#mic').onclick=async()=>{if(running)return;try{const c=actx(),st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}}),an=c.createAnalyser();an.fftSize=4096;c.createMediaStreamSource(st).connect(an);running=true;$('#mic').textContent='Listening…';$('#micmsg').textContent='';const buf=new Float32Array(an.fftSize);let hist=[];
 const loop=()=>{an.getFloatTimeDomainData(buf);const f=detect(buf,c.sampleRate);if(f>0){hist.push(f);if(hist.length>5)hist.shift();const fm=[...hist].sort((a,b)=>a-b)[hist.length>>1];
-let si=0;OPEN.forEach((o,i)=>{if(Math.abs(Math.log2(fm/o))<Math.abs(Math.log2(fm/OPEN[si])))si=i});const ct=Math.round(1200*Math.log2(fm/OPEN[si]));
-const m=Math.round(12*Math.log2(fm/440))+57;$('#note').textContent=Math.abs(ct)<100?SN[si].toUpperCase():NOTES[(m%12+12)%12];
-$('#cents').textContent=Math.abs(ct)<=5?'✓ In tune!':ct<0?`Too low (${ct}) – tighten`:`Too high (+${ct}) – loosen`;
+let si=0;OPEN.forEach((o,i)=>{if(Math.abs(Math.log2(fm/o))<Math.abs(Math.log2(fm/OPEN[si])))si=i});if(lock>=0)si=lock;const ct=Math.round(1200*Math.log2(fm/OPEN[si]));
+const m=Math.round(12*Math.log2(fm/440))+57;$('#note').textContent=NOTES[(m%12+12)%12];
+$('#cents').textContent=`String ${6-si} (${SN[si]}): `+(Math.abs(ct)<=5?'✓ In tune!':ct<0?`too low – tighten`:`too high – loosen`);
 $('#needle').style.left=Math.max(2,Math.min(98,50+ct))+'%';document.querySelectorAll('#strs button').forEach((b,i)=>b.classList.toggle('hit',i==si&&Math.abs(ct)<=5))}requestAnimationFrame(loop)};loop()}
 catch(e){$('#micmsg').textContent='The microphone is blocked here. It works in the installed Android app. For now, tap a string below and match it by ear.'}};
 // chord grid
@@ -140,7 +145,7 @@ mine.push({n:$('#an').value.trim(),c:c.join(' '),s:'D – D U – U D U'});try{l
 let song,seq,pos,beat,timer;
 $('#slist').onclick=e=>{const b=e.target.closest('button');if(!b)return;song=all()[b.dataset.i];seq=song.c.split(' ');pos=0;beat=0;stop();$('#ptitle').textContent=song.n;$('#pstrum').textContent='Strum: '+song.s;show();$('#player').classList.add('on');$('#player').scrollIntoView({behavior:'smooth'})};
 function show(){$('#pcur').textContent=seq[pos];$('#pnext').textContent='Next: '+seq[(pos+1)%seq.length];$('#pdia').innerHTML=dia(seq[pos]);$('#pbeats').innerHTML=[0,1,2,3].map(i=>`<i class="${i==beat?'on':''}"></i>`).join('')}
-function tick(){if(beat==0)strum(seq[pos],0,.3);else pluck(1200,0,.05,.05);show();beat++;if(beat==4){beat=0;pos=(pos+1)%seq.length}timer=setTimeout(tick,60000/$('#pbpm').value)}
+function tick(){strum(seq[pos],0,beat==0?.35:.2);show();beat++;if(beat==4){beat=0;pos=(pos+1)%seq.length}timer=setTimeout(tick,60000/$('#pbpm').value)}
 function stop(){clearTimeout(timer);timer=0;$('#pplay').textContent='▶ Play'}
 $('#pplay').onclick=()=>{if(timer)return stop();actx();$('#pplay').textContent='❚❚ Pause';tick()};
 $('#pstop').onclick=()=>{stop();$('#player').classList.remove('on')};
