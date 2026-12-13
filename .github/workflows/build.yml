@@ -1,7 +1,10 @@
 name: Build APK
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   build:
+    if: "!contains(github.event.head_commit.message, '[apk]')"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -10,5 +13,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: '8.7'}
       - run: gradle assembleDebug
-      - uses: actions/upload-artifact@v4
-        with: {name: GuitarBuddy-apk, path: app/build/outputs/apk/debug/app-debug.apk}
+      - name: Save APK to apk branch
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk /tmp/GuitarBuddy.apk
+          git config user.name ci; git config user.email ci@users.noreply.github.com
+          git checkout --orphan apk && git rm -rqf .
+          cp /tmp/GuitarBuddy.apk . && git add GuitarBuddy.apk
+          git commit -qm "[apk] build" && git push -f origin apk
